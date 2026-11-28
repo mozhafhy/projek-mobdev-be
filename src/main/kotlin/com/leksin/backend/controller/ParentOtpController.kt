@@ -1,9 +1,11 @@
 package com.leksin.backend.controller
 
+import com.leksin.backend.dto.request.ChangeRegistrationEmailRequest
 import com.leksin.backend.dto.request.ParentOtpRequest
 import com.leksin.backend.dto.request.ParentOtpVerifyRequest
 import com.leksin.backend.dto.response.OtpMessageResponse
 import com.leksin.backend.service.ParentOtpService
+import com.leksin.backend.service.RegistrationEmailService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -22,7 +24,32 @@ import org.springframework.web.bind.annotation.*
 )
 class ParentOtpController(
     private val parentOtpService: ParentOtpService,
+    private val registrationEmailService: RegistrationEmailService,
 ) {
+
+    @PostMapping("/change-registration-email")
+    @Operation(
+        summary = "Correct the email of an unverified registration",
+        description = "Replaces the email, revokes the previous OTP, and sends a new one. Requires the registration token. At most 3 changes per registration."
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "Request processed. Submitting the current email changes nothing."),
+            ApiResponse(responseCode = "400", description = "Request validation failed."),
+            ApiResponse(responseCode = "401", description = "Registration token is invalid or expired, or the account is already verified."),
+            ApiResponse(responseCode = "409", description = "Email is already used by another account."),
+            ApiResponse(responseCode = "429", description = "Email change, OTP, or IP limit reached. Nothing was changed."),
+        ]
+    )
+    fun changeRegistrationEmail(
+        @Valid @RequestBody request: ChangeRegistrationEmailRequest,
+    ): ResponseEntity<OtpMessageResponse> {
+        registrationEmailService.changeEmail(request)
+
+        return ResponseEntity.ok(
+            OtpMessageResponse("Registration email saved")
+        )
+    }
 
     @PostMapping("/request-otp")
     @Operation(

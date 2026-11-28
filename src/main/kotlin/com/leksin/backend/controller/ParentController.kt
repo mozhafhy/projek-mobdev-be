@@ -4,6 +4,7 @@ import com.leksin.backend.dto.request.ParentLoginRequest
 import com.leksin.backend.dto.request.ParentProfileUpdateRequest
 import com.leksin.backend.dto.request.ParentRegisterRequest
 import com.leksin.backend.dto.response.AuthResponse
+import com.leksin.backend.dto.response.ParentRegisterResponse
 import com.leksin.backend.dto.response.ParentResponse
 import com.leksin.backend.security.ResourceAuthorizationService
 import com.leksin.backend.security.TokenPrincipal
@@ -47,7 +48,7 @@ class ParentController(
     )
     fun register(
         @Valid @RequestBody request: ParentRegisterRequest,
-    ): ResponseEntity<ParentResponse> {
+    ): ResponseEntity<ParentRegisterResponse> {
         val result = parentService.register(request)
         return ResponseEntity.created(URI("/${result.id}")).body(result)
     }

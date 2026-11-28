@@ -55,6 +55,7 @@ class ParentOtpServiceTest {
         otpSupport = OtpSupport(otpPolicy, mock(), "no-reply@leksin.test"),
         clock = Clock.fixed(now, ZoneOffset.UTC),
         eventPublisher = eventPublisher,
+        pendingRegistrationService = mock(),
     )
 
     @Test
