@@ -27,11 +27,12 @@ class ParentOtpService(
     private val otpSupport: OtpSupport,
     private val clock: Clock,
     private val eventPublisher: ApplicationEventPublisher,
+    private val pendingRegistrationService: PendingRegistrationService,
 ) {
 
     @Transactional
-    fun sendVerificationOtp(parent: Parent) {
-        val parentId = parent.id ?: return
+    fun sendVerificationOtp(parent: Parent): Boolean {
+        val parentId = parent.id ?: return false
         val now = clock.instant()
 
         val isRequestLimitReached = otpSupport.hasReachedRequestLimit(now) { windowStart ->
@@ -40,7 +41,7 @@ class ParentOtpService(
                 windowStart,
             )
         }
-        if (isRequestLimitReached) return
+        if (isRequestLimitReached) return false
 
         invalidateActiveOtp(parent)
 
@@ -67,6 +68,8 @@ class ParentOtpService(
                 """.trimIndent(),
             )
         )
+
+        return true
     }
 
     @Transactional
@@ -116,5 +119,6 @@ class ParentOtpService(
 
         otp.usedAt = now
         parent.emailVerified = true
+        pendingRegistrationService.close(parent)
     }
 }

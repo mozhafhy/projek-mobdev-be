@@ -14,6 +14,7 @@ class RateLimitConfig(
         registry.addInterceptor(ipRateLimitInterceptor)
             .addPathPatterns(
                 "/api/parent/register",
+                "/api/parent/auth/change-registration-email",
                 "/api/parent/auth/request-otp",
                 "/api/parent/auth/verify-otp",
                 "/api/child/auth/request-otp",

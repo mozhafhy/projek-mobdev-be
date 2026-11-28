@@ -60,11 +60,35 @@ Response `201 Created`:
 {
   "id": "<parent-uuid>",
   "username": "parent01",
-  "email": "parent@example.com"
+  "email": "parent@example.com",
+  "registrationToken": "<token-rahasia>",
+  "registrationTokenExpiresIn": 1800
 }
 ```
 
 Aturan: username 4-50 karakter, password 8-72 karakter, email harus valid.
+
+### Ganti email sebelum verifikasi
+
+Sediakan tombol **Ganti email** di layar OTP. Simpan `registrationToken` selama proses verifikasi dengan penyimpanan terenkripsi, hapus setelah verifikasi berhasil, dan jangan menulisnya ke log.
+
+`POST /api/parent/auth/change-registration-email` (public)
+
+```json
+{
+  "registrationToken": "<token-rahasia>",
+  "newEmail": "parent.benar@example.com"
+}
+```
+
+| Status | Arti |
+|---|---|
+| `200` | Email tersimpan dan OTP baru dikirim. OTP lama tidak berlaku. Jika email sama dengan sebelumnya, tidak ada perubahan atau email baru |
+| `401` | Token salah atau kedaluwarsa, atau akun sudah terverifikasi |
+| `409` | Email sudah dipakai |
+| `429` | Batas 3 kali ganti email, batas OTP, atau batas IP tercapai. Tidak ada yang berubah |
+
+Token berlaku 30 menit. Registrasi yang tidak diverifikasi dalam 24 jam dihapus oleh job per jam, lalu username dan email dapat didaftarkan ulang.
 
 ### Login
 

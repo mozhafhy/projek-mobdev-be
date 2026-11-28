@@ -37,6 +37,7 @@ class SecurityConfig {
             .authorizeHttpRequests {
                 it.requestMatchers(
                     "/api/parent/register",
+                    "/api/parent/auth/change-registration-email",
                     "/api/parent/login",
                     "/api/parent/auth/request-otp",
                     "/api/parent/auth/verify-otp",

@@ -4,6 +4,7 @@ import com.leksin.backend.dto.request.ParentLoginRequest
 import com.leksin.backend.dto.request.ParentProfileUpdateRequest
 import com.leksin.backend.dto.request.ParentRegisterRequest
 import com.leksin.backend.dto.response.AuthResponse
+import com.leksin.backend.dto.response.ParentRegisterResponse
 import com.leksin.backend.dto.response.ParentResponse
 import com.leksin.backend.entity.Parent
 import com.leksin.backend.entity.Role
@@ -26,12 +27,16 @@ class ParentService(
     private val passwordEncoder: PasswordEncoder,
     private val jwtService: JwtService,
     private val parentOtpService: ParentOtpService,
+    private val pendingRegistrationService: PendingRegistrationService,
+    private val pendingRegistrationPolicy: PendingRegistrationPolicy,
 ) {
 
     @Transactional
-    fun register(request: ParentRegisterRequest): ParentResponse {
+    fun register(request: ParentRegisterRequest): ParentRegisterResponse {
         val username = request.username.trim()
-        val email = request.email.trim().lowercase()
+        val email = request.email.normalizedEmail()
+
+        pendingRegistrationService.releaseExpiredHolding(username, email)
 
         if (parentRepository.existsByUsername(username)) {
             throw DuplicateUsernameException()
@@ -50,9 +55,16 @@ class ParentService(
 
         val savedParent = parentRepository.save(parent)
 
+        val registrationToken = pendingRegistrationService.open(savedParent)
         parentOtpService.sendVerificationOtp(savedParent)
 
-        return savedParent.toParentResponse()
+        return ParentRegisterResponse(
+            id = savedParent.id!!,
+            username = savedParent.username,
+            email = savedParent.email,
+            registrationToken = registrationToken,
+            registrationTokenExpiresIn = pendingRegistrationPolicy.tokenLifetime.seconds,
+        )
     }
 
     fun login(request: ParentLoginRequest): AuthResponse {
@@ -131,7 +143,7 @@ class ParentService(
         parent: Parent,
         email: String,
     ) {
-        val normalizedEmail = email.trim().lowercase()
+        val normalizedEmail = email.normalizedEmail()
 
         if (normalizedEmail == parent.email) return
 
