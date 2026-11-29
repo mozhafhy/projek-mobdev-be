@@ -15,7 +15,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class FlywayPostgresMigrationTest {
 
     @Autowired
@@ -53,8 +53,9 @@ class FlywayPostgresMigrationTest {
 
     companion object {
         @Container
-        @JvmStatic
-        private val postgres = PostgreSQLContainer("postgres:16-alpine")
+        @JvmField
+        @Container
+        val postgres = PostgreSQLContainer("postgres:16-alpine")
 
         @JvmStatic
         @DynamicPropertySource
