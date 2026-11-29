@@ -1,5 +1,5 @@
 -- Core account tables
-CREATE TABLE IF NOT EXISTS parents (
+CREATE TABLE parents (
     id UUID PRIMARY KEY,
     username VARCHAR(50) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS parents (
     email_verified BOOLEAN NOT NULL DEFAULT TRUE
 );
 
-CREATE TABLE IF NOT EXISTS children (
+CREATE TABLE children (
     id UUID PRIMARY KEY,
     nickname VARCHAR(32) NOT NULL,
     parent_id UUID NOT NULL,
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS children (
 );
 
 -- Parent and child OTP records
-CREATE TABLE IF NOT EXISTS parent_otps (
+CREATE TABLE parent_otps (
     id UUID PRIMARY KEY,
     parent_id UUID NOT NULL,
     code_hash VARCHAR(255) NOT NULL,
@@ -28,10 +28,10 @@ CREATE TABLE IF NOT EXISTS parent_otps (
         FOREIGN KEY (parent_id) REFERENCES parents(id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_parent_otps_parent_created_at
+CREATE INDEX idx_parent_otps_parent_created_at
     ON parent_otps(parent_id, created_at DESC);
 
-CREATE TABLE IF NOT EXISTS child_otps (
+CREATE TABLE child_otps (
     id UUID PRIMARY KEY,
     child_id UUID NOT NULL,
     code_hash VARCHAR(255) NOT NULL,
@@ -42,28 +42,28 @@ CREATE TABLE IF NOT EXISTS child_otps (
         FOREIGN KEY (child_id) REFERENCES children(id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_child_otps_child_created_at
+CREATE INDEX idx_child_otps_child_created_at
     ON child_otps(child_id, created_at DESC);
 
 -- OTP throttling and issuance history
-CREATE TABLE IF NOT EXISTS otp_throttles (
+CREATE TABLE otp_throttles (
     subject_key VARCHAR(64) PRIMARY KEY,
     attempts_remaining INTEGER NOT NULL,
     last_issued_at TIMESTAMPTZ NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS otp_throttle_issuances (
+CREATE TABLE otp_throttle_issuances (
     subject_key VARCHAR(64) NOT NULL,
     issued_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT fk_otp_throttle_issuances_throttle
         FOREIGN KEY (subject_key) REFERENCES otp_throttles(subject_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_otp_throttle_issuances_subject_issued_at
+CREATE INDEX idx_otp_throttle_issuances_subject_issued_at
     ON otp_throttle_issuances(subject_key, issued_at);
 
 -- Game history and progress
-CREATE TABLE IF NOT EXISTS game_history (
+CREATE TABLE game_history (
     id UUID PRIMARY KEY,
     child_id UUID NOT NULL,
     game_type VARCHAR(32) NOT NULL DEFAULT 'WORD_SCRAMBLE',
@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS game_history (
         FOREIGN KEY (child_id) REFERENCES children(id)
 );
 
-CREATE TABLE IF NOT EXISTS game_progress (
+CREATE TABLE game_progress (
     child_id UUID PRIMARY KEY,
     highest_level INTEGER NOT NULL,
     total_stars INTEGER NOT NULL,
@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS game_progress (
         FOREIGN KEY (child_id) REFERENCES children(id)
 );
 
-CREATE TABLE IF NOT EXISTS game_mode_progress (
+CREATE TABLE game_mode_progress (
     id UUID PRIMARY KEY,
     child_id UUID NOT NULL,
     game_type VARCHAR(32) NOT NULL,
@@ -100,7 +100,7 @@ CREATE TABLE IF NOT EXISTS game_mode_progress (
 );
 
 -- Registration verification and revoked JWTs
-CREATE TABLE IF NOT EXISTS pending_registrations (
+CREATE TABLE pending_registrations (
     id UUID PRIMARY KEY,
     parent_id UUID NOT NULL UNIQUE,
     token_hash VARCHAR(64) NOT NULL UNIQUE,
@@ -111,14 +111,14 @@ CREATE TABLE IF NOT EXISTS pending_registrations (
         FOREIGN KEY (parent_id) REFERENCES parents(id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_pending_registrations_expires_at
+CREATE INDEX idx_pending_registrations_expires_at
     ON pending_registrations(expires_at);
 
-CREATE TABLE IF NOT EXISTS revoked_tokens (
+CREATE TABLE revoked_tokens (
     token_id UUID PRIMARY KEY,
     expires_at TIMESTAMPTZ NOT NULL,
     revoked_at TIMESTAMPTZ NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires_at
+CREATE INDEX idx_revoked_tokens_expires_at
     ON revoked_tokens(expires_at);
