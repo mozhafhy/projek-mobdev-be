@@ -343,6 +343,19 @@ curl -fsS http://127.0.0.1:8080/actuator/health
 
 Perintah `docker compose down` menghentikan container tanpa menghapus volume. Hindari `docker compose down -v` pada server yang menyimpan data penting.
 
+### Migrasi sekali jalan: throttle OTP
+
+Database yang dibuat sebelum throttle OTP wajib menjalankan skrip ini. Tanpanya, penyimpanan OTP baru gagal karena kolom lama `failed_attempts` bersifat `NOT NULL`. Untuk pembaruan ini, ganti perintah `docker compose up -d --build` di atas dengan:
+
+```bash
+docker compose build backend
+docker compose stop backend
+docker compose exec -T database sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < deploy/sql/001-move-otp-attempts-to-throttle.sql
+docker compose up -d backend
+```
+
+OTP yang masih aktif saat pembaruan tidak berlaku lagi, dan kuota harian mulai dari nol.
+
 ## 8. URL layanan
 
 Setelah deployment berhasil:

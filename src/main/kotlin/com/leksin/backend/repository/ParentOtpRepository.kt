@@ -24,9 +24,4 @@ interface ParentOtpRepository : JpaRepository<ParentOtp, UUID> {
     ): ParentOtp?
 
     fun deleteAllByParentId(parentId: UUID)
-
-    fun countByParentIdAndCreatedAtAfter(
-        parentId: UUID,
-        since: Instant,
-    ): Long
 }

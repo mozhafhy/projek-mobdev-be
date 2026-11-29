@@ -11,10 +11,7 @@ import org.mockito.kotlin.verify
 import org.springframework.mail.MailSendException
 import org.springframework.mail.SimpleMailMessage
 import org.springframework.mail.javamail.JavaMailSender
-import java.time.Instant
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -29,84 +26,6 @@ class OtpSupportTest {
         emailSender = emailSender,
         senderAddress = "noreply@leksin.my.id",
     )
-
-    private val now = Instant.parse("2026-11-28T04:00:00Z")
-
-    private class TestOtpAttempt(
-        override var failedAttempts: Int = 0,
-        override var usedAt: Instant? = null,
-    ) : OtpAttempt
-
-    // Failed attempt tests
-
-    @Test
-    fun `registerFailedAttempt should increment failed attempts`() {
-        val otp = TestOtpAttempt()
-
-        support.registerFailedAttempt(otp, now)
-
-        assertEquals(1, otp.failedAttempts)
-        assertNull(otp.usedAt)
-    }
-
-    @Test
-    fun `registerFailedAttempt should not invalidate OTP below maximum attempts`() {
-        val otp = TestOtpAttempt(failedAttempts = 1)
-
-        support.registerFailedAttempt(otp, now)
-
-        assertEquals(2, otp.failedAttempts)
-        assertNull(otp.usedAt)
-    }
-
-    @Test
-    fun `registerFailedAttempt should invalidate OTP at maximum attempts`() {
-        val otp = TestOtpAttempt(failedAttempts = 2)
-
-        support.registerFailedAttempt(otp, now)
-
-        assertEquals(3, otp.failedAttempts)
-        assertEquals(now, otp.usedAt)
-    }
-
-    @Test
-    fun `registerFailedAttempt should keep OTP invalidated above maximum attempts`() {
-        val otp = TestOtpAttempt(
-            failedAttempts = 3,
-            usedAt = now.minusSeconds(30),
-        )
-
-        support.registerFailedAttempt(otp, now)
-
-        assertEquals(4, otp.failedAttempts)
-        assertEquals(now, otp.usedAt)
-    }
-
-    // Request limit tests
-
-    @Test
-    fun `hasReachedRequestLimit should return false below every limit`() {
-        assertFalse(hasReachedLimit(shortWindowCount = 2, dailyCount = 9))
-    }
-
-    @Test
-    fun `hasReachedRequestLimit should return true at short window limit`() {
-        assertTrue(hasReachedLimit(shortWindowCount = 3, dailyCount = 3))
-    }
-
-    @Test
-    fun `hasReachedRequestLimit should return true at daily limit`() {
-        assertTrue(hasReachedLimit(shortWindowCount = 0, dailyCount = 10))
-    }
-
-    private fun hasReachedLimit(shortWindowCount: Long, dailyCount: Long): Boolean {
-        val countsByWindowStart = mapOf(
-            now.minusSeconds(5 * 60) to shortWindowCount,
-            now.minusSeconds(24 * 60 * 60) to dailyCount,
-        )
-
-        return support.hasReachedRequestLimit(now) { countsByWindowStart.getValue(it) }
-    }
 
     // Email tests
 

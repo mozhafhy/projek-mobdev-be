@@ -12,6 +12,11 @@ import com.leksin.backend.otp.OtpEncoder
 import com.leksin.backend.otp.OtpGenerator
 import com.leksin.backend.otp.OtpPolicy
 import com.leksin.backend.otp.OtpSupport
+import com.leksin.backend.otp.NewCode
+import com.leksin.backend.otp.OtpStatus
+import com.leksin.backend.otp.OtpSubject
+import com.leksin.backend.otp.OtpThrottleService
+import com.leksin.backend.otp.OtpVerifier
 import com.leksin.backend.repository.ChildOtpRepository
 import com.leksin.backend.repository.ChildRepository
 import com.leksin.backend.security.JwtService
@@ -32,72 +37,75 @@ class ChildOtpService(
     private val clock: Clock,
     private val eventPublisher: ApplicationEventPublisher,
     private val jwtService: JwtService,
+    private val otpThrottleService: OtpThrottleService,
+    private val otpVerifier: OtpVerifier,
 ) {
 
     @Transactional
-    fun requestOtp(request: ChildOtpRequest) {
+    fun requestOtp(request: ChildOtpRequest): OtpStatus {
         val child = findAndLockChild(
             request.parentUsername,
             request.nickname,
-        ) ?: return
-
-        val childId = child.id!!
-        val now = clock.instant()
-
-        val isRequestLimitReached = otpSupport.hasReachedRequestLimit(now) { windowStart ->
-            childOtpRepository.countByChildIdAndCreatedAtAfter(
-                childId,
-                windowStart,
-            )
-        }
-        if (isRequestLimitReached) return
-
-        childOtpRepository.findLatestValidByChildId(
-            childId,
-            now,
-        )?.usedAt = now
-
-        val code = otpGenerator.generate()
-
-        val otp = ChildOtp(
-            child = child,
-            codeHash = otpEncoder.encode(code),
-            expiresAt = now.plus(otpPolicy.expiration),
-            createdAt = now,
+        )
+        val status = otpThrottleService.issueForResend(
+            OtpSubject.child(request.parentUsername, request.nickname)
         )
 
-        childOtpRepository.save(otp)
+        // Hashed even without a recipient, so response time does not reveal the account.
+        val newCode = newCode()
+        child?.let { deliver(it, newCode) }
+
+        return status
+    }
+
+    @Transactional(noRollbackFor = [InvalidOtpException::class])
+    fun verifyOtp(request: ChildOtpVerifyRequest): AuthResponse {
+        val candidate = findAndLockChild(
+            request.parentUsername,
+            request.nickname,
+        )
+        val subject = OtpSubject.child(request.parentUsername, request.nickname)
+
+        val child = otpVerifier.verify(subject, request.code) {
+            candidate?.let(::findActiveOtp)
+        }.child
+
+        return authenticate(child)
+    }
+
+    private fun newCode(): NewCode {
+        val code = otpGenerator.generate()
+        return NewCode(code, otpEncoder.encode(code))
+    }
+
+    private fun deliver(child: Children, newCode: NewCode) {
+        val now = clock.instant()
+        findActiveOtp(child)?.usedAt = now
+
+        childOtpRepository.save(
+            ChildOtp(
+                child = child,
+                codeHash = newCode.hash,
+                expiresAt = now.plus(otpPolicy.expiration),
+                createdAt = now,
+            )
+        )
 
         eventPublisher.publishEvent(
             OtpEmailRequested(
                 recipient = child.parent.email,
                 subject = "LEKSIN Child Login OTP",
                 text = """
-                    Your login code is $code.
+                    Your login code is ${newCode.plainText}.
                     It expires in ${otpSupport.expirationMinutes} minutes.
                 """.trimIndent(),
             )
         )
     }
 
-    @Transactional(noRollbackFor = [InvalidOtpException::class])
-    fun verifyOtp(request: ChildOtpVerifyRequest): AuthResponse {
-        val child = findAndLockChild(
-            request.parentUsername,
-            request.nickname,
-        ) ?: throw InvalidOtpException()
-
+    private fun authenticate(child: Children): AuthResponse {
         val childId = child.id!!
-        val now = clock.instant()
 
-        val otp = childOtpRepository.findLatestValidByChildId(childId, now) ?: throw InvalidOtpException()
-
-        if (!otpEncoder.matches(request.code, otp.codeHash)) {
-            otpSupport.registerFailedAttempt(otp, now)
-            throw InvalidOtpException()
-        }
-
-        otp.usedAt = now
         return AuthResponse(
             userId = childId,
             username = child.nickname,
@@ -109,6 +117,9 @@ class ChildOtpService(
             expiresIn = jwtService.expirationSeconds,
         )
     }
+
+    private fun findActiveOtp(child: Children): ChildOtp? =
+        childOtpRepository.findLatestValidByChildId(child.id!!, clock.instant())
 
     private fun findAndLockChild(parentUsername: String, nickname: String): Children? =
         childRepository.findByNicknameAndParentUsernameForUpdate(nickname, parentUsername)

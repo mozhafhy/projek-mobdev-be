@@ -9,6 +9,11 @@ import com.leksin.backend.otp.OtpEncoder
 import com.leksin.backend.otp.OtpGenerator
 import com.leksin.backend.otp.OtpPolicy
 import com.leksin.backend.otp.OtpSupport
+import com.leksin.backend.otp.NewCode
+import com.leksin.backend.otp.OtpStatus
+import com.leksin.backend.otp.OtpSubject
+import com.leksin.backend.otp.OtpThrottleService
+import com.leksin.backend.otp.OtpVerifier
 import com.leksin.backend.repository.ParentOtpRepository
 import com.leksin.backend.repository.ParentRepository
 import org.springframework.context.ApplicationEventPublisher
@@ -28,29 +33,75 @@ class ParentOtpService(
     private val clock: Clock,
     private val eventPublisher: ApplicationEventPublisher,
     private val pendingRegistrationService: PendingRegistrationService,
+    private val otpThrottleService: OtpThrottleService,
+    private val otpVerifier: OtpVerifier,
 ) {
 
+    /** Starts a fresh quota, so earlier probes of the username cannot starve a new account. */
     @Transactional
-    fun sendVerificationOtp(parent: Parent): Boolean {
-        val parentId = parent.id ?: return false
-        val now = clock.instant()
+    fun sendInitialOtp(parent: Parent): OtpStatus {
+        otpThrottleService.reset(parent.otpSubject())
+        sendReplacementOtp(parent)
 
-        val isRequestLimitReached = otpSupport.hasReachedRequestLimit(now) { windowStart ->
-            parentOtpRepository.countByParentIdAndCreatedAtAfter(
-                parentId,
-                windowStart,
-            )
-        }
-        if (isRequestLimitReached) return false
+        return currentStatus(parent)
+    }
 
-        invalidateActiveOtp(parent)
+    @Transactional
+    fun sendReplacementOtp(parent: Parent): Boolean {
+        if (!otpThrottleService.tryIssueReplacement(parent.otpSubject())) return false
 
+        deliver(parent, newCode())
+        return true
+    }
+
+    @Transactional
+    fun currentStatus(parent: Parent): OtpStatus =
+        otpThrottleService.status(parent.otpSubject())
+
+    @Transactional
+    fun invalidateActiveOtp(parent: Parent) {
+        expireStoredOtp(parent)
+        otpThrottleService.consumeCode(parent.otpSubject())
+    }
+
+    @Transactional
+    fun requestOtp(username: String): OtpStatus {
+        val parent = parentRepository.findByUsernameForUpdate(username)
+        val status = otpThrottleService.issueForResend(OtpSubject.parent(username))
+
+        // Hashed even without a recipient, so response time does not reveal the account.
+        val newCode = newCode()
+        parent?.takeUnless { it.emailVerified }?.let { deliver(it, newCode) }
+
+        return status
+    }
+
+    @Transactional(noRollbackFor = [InvalidOtpException::class])
+    fun verifyOtp(request: ParentOtpVerifyRequest) {
+        val parent = parentRepository.findByUsernameForUpdate(request.username)
+        val unverifiedParent = parent?.takeUnless { it.emailVerified }
+
+        val verifiedParent = otpVerifier.verify(OtpSubject.parent(request.username), request.code) {
+            unverifiedParent?.let(::findActiveOtp)
+        }.parent
+
+        verifiedParent.emailVerified = true
+        pendingRegistrationService.close(verifiedParent)
+    }
+
+    private fun newCode(): NewCode {
         val code = otpGenerator.generate()
+        return NewCode(code, otpEncoder.encode(code))
+    }
+
+    private fun deliver(parent: Parent, newCode: NewCode) {
+        expireStoredOtp(parent)
+        val now = clock.instant()
 
         parentOtpRepository.save(
             ParentOtp(
                 parent = parent,
-                codeHash = otpEncoder.encode(code),
+                codeHash = newCode.hash,
                 expiresAt = now.plus(otpPolicy.expiration),
                 createdAt = now,
             )
@@ -61,64 +112,21 @@ class ParentOtpService(
                 recipient = parent.email,
                 subject = "LEKSIN Email Verification",
                 text = """
-                    Your LEKSIN verification code is $code.
+                    Your LEKSIN verification code is ${newCode.plainText}.
         
                     This code expires in ${otpSupport.expirationMinutes} minutes.
                     Do not share this code with anyone.
                 """.trimIndent(),
             )
         )
-
-        return true
     }
 
-    @Transactional
-    fun invalidateActiveOtp(parent: Parent) {
-        val parentId = parent.id ?: return
-        val now = clock.instant()
-
-        parentOtpRepository.findLatestValidByParentId(
-            parentId,
-            now,
-        )?.usedAt = now
+    private fun expireStoredOtp(parent: Parent) {
+        findActiveOtp(parent)?.usedAt = clock.instant()
     }
 
-    @Transactional
-    fun requestOtp(username: String) {
-        val parent = parentRepository.findByUsernameForUpdate(username)
-            ?: return
+    private fun findActiveOtp(parent: Parent): ParentOtp? =
+        parent.id?.let { parentOtpRepository.findLatestValidByParentId(it, clock.instant()) }
 
-        if (parent.emailVerified) {
-            return
-        }
-
-        sendVerificationOtp(parent)
-    }
-
-    @Transactional(noRollbackFor = [InvalidOtpException::class])
-    fun verifyOtp(request: ParentOtpVerifyRequest) {
-        val parent = parentRepository.findByUsernameForUpdate(request.username)
-            ?: throw InvalidOtpException()
-
-        if (parent.emailVerified) {
-            throw InvalidOtpException()
-        }
-
-        val parentId = parent.id!!
-        val now = clock.instant()
-
-        val otp = parentOtpRepository.findLatestValidByParentId(
-            parentId,
-            now,
-        ) ?: throw InvalidOtpException()
-
-        if (!otpEncoder.matches(request.code, otp.codeHash)) {
-            otpSupport.registerFailedAttempt(otp, now)
-            throw InvalidOtpException()
-        }
-
-        otp.usedAt = now
-        parent.emailVerified = true
-        pendingRegistrationService.close(parent)
-    }
+    private fun Parent.otpSubject(): OtpSubject = OtpSubject.parent(username)
 }

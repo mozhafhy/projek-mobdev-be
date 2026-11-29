@@ -4,6 +4,7 @@ import com.leksin.backend.dto.request.ChangeRegistrationEmailRequest
 import com.leksin.backend.dto.request.ParentOtpRequest
 import com.leksin.backend.dto.request.ParentOtpVerifyRequest
 import com.leksin.backend.dto.response.OtpMessageResponse
+import com.leksin.backend.dto.response.OtpRequestResponse
 import com.leksin.backend.service.ParentOtpService
 import com.leksin.backend.service.RegistrationEmailService
 import io.swagger.v3.oas.annotations.Operation
@@ -38,16 +39,16 @@ class ParentOtpController(
             ApiResponse(responseCode = "400", description = "Request validation failed."),
             ApiResponse(responseCode = "401", description = "Registration token is invalid or expired, or the account is already verified."),
             ApiResponse(responseCode = "409", description = "Email is already used by another account."),
-            ApiResponse(responseCode = "429", description = "Email change, OTP, or IP limit reached. Nothing was changed."),
+            ApiResponse(responseCode = "429", description = "EMAIL_CHANGE_LIMIT, OTP_DAILY_LIMIT, or IP_RATE_LIMIT. Nothing was changed."),
         ]
     )
     fun changeRegistrationEmail(
         @Valid @RequestBody request: ChangeRegistrationEmailRequest,
-    ): ResponseEntity<OtpMessageResponse> {
-        registrationEmailService.changeEmail(request)
+    ): ResponseEntity<OtpRequestResponse> {
+        val status = registrationEmailService.changeEmail(request)
 
         return ResponseEntity.ok(
-            OtpMessageResponse("Registration email saved")
+            OtpRequestResponse("Registration email saved", status)
         )
     }
 
@@ -71,7 +72,7 @@ class ParentOtpController(
                 description = "Request processed. The response is intentionally generic.",
                 content = [
                     Content(
-                        schema = Schema(implementation = OtpMessageResponse::class)
+                        schema = Schema(implementation = OtpRequestResponse::class)
                     )
                 ]
             ),
@@ -81,18 +82,19 @@ class ParentOtpController(
             ),
             ApiResponse(
                 responseCode = "429",
-                description = "Too many requests from this IP address."
+                description = "OTP_RESEND_COOLDOWN, OTP_DAILY_LIMIT, or IP_RATE_LIMIT."
             )
         ]
     )
     fun requestOtp(
         @Valid @RequestBody request: ParentOtpRequest,
-    ): ResponseEntity<OtpMessageResponse> {
-        parentOtpService.requestOtp(request.username)
+    ): ResponseEntity<OtpRequestResponse> {
+        val status = parentOtpService.requestOtp(request.username)
 
         return ResponseEntity.ok(
-            OtpMessageResponse(
-                "If the account exists and requires verification, an OTP has been sent"
+            OtpRequestResponse(
+                "If the account exists and requires verification, an OTP has been sent",
+                status,
             )
         )
     }

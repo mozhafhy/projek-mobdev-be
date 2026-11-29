@@ -3,8 +3,11 @@ package com.leksin.backend.service
 import com.leksin.backend.dto.request.ChangeRegistrationEmailRequest
 import com.leksin.backend.entity.Parent
 import com.leksin.backend.exception.DuplicateEmailException
+import com.leksin.backend.exception.EmailChangeLimitException
 import com.leksin.backend.exception.InvalidRegistrationTokenException
-import com.leksin.backend.exception.TooManyRequestsException
+import com.leksin.backend.exception.OtpThrottledException
+import com.leksin.backend.otp.OtpResendBlock
+import com.leksin.backend.otp.OtpStatus
 import com.leksin.backend.repository.ParentRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -18,18 +21,20 @@ class RegistrationEmailService(
 ) {
 
     @Transactional
-    fun changeEmail(request: ChangeRegistrationEmailRequest) {
+    fun changeEmail(request: ChangeRegistrationEmailRequest): OtpStatus {
         val registration = pendingRegistrationService.lockByToken(request.registrationToken)
             ?: throw InvalidRegistrationTokenException()
         val parent = registration.parent
         if (parent.emailVerified) throw InvalidRegistrationTokenException()
 
         val newEmail = request.newEmail.normalizedEmail()
-        if (newEmail == parent.email) return
-        if (registration.emailChangeCount >= policy.maxEmailChanges) throw TooManyRequestsException()
+        if (newEmail == parent.email) return parentOtpService.currentStatus(parent)
+        if (registration.emailChangeCount >= policy.maxEmailChanges) throw EmailChangeLimitException()
 
         replaceEmail(parent, newEmail)
         registration.emailChangeCount++
+
+        return parentOtpService.currentStatus(parent)
     }
 
     private fun replaceEmail(parent: Parent, newEmail: String) {
@@ -39,6 +44,8 @@ class RegistrationEmailService(
         parent.email = newEmail
 
         // Throwing rolls back the new email, so the account never ends up without a code.
-        if (!parentOtpService.sendVerificationOtp(parent)) throw TooManyRequestsException()
+        if (!parentOtpService.sendReplacementOtp(parent)) {
+            throw OtpThrottledException(OtpResendBlock.DAILY_LIMIT, parentOtpService.currentStatus(parent))
+        }
     }
 }

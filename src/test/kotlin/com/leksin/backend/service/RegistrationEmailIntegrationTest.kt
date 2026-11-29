@@ -7,7 +7,10 @@ import com.leksin.backend.dto.response.ParentRegisterResponse
 import com.leksin.backend.exception.DuplicateEmailException
 import com.leksin.backend.exception.InvalidOtpException
 import com.leksin.backend.exception.InvalidRegistrationTokenException
-import com.leksin.backend.exception.TooManyRequestsException
+import com.leksin.backend.exception.OtpThrottledException
+import com.leksin.backend.otp.AdjustableClock
+import com.leksin.backend.otp.AdjustableClockConfig
+import com.leksin.backend.otp.OtpPolicy
 import com.leksin.backend.repository.ParentRepository
 import com.leksin.backend.repository.PendingRegistrationRepository
 import org.junit.jupiter.api.Test
@@ -18,6 +21,7 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.http.MediaType
 import org.springframework.mail.SimpleMailMessage
@@ -26,6 +30,7 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Instant
@@ -37,6 +42,7 @@ import kotlin.test.assertNull
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@Import(AdjustableClockConfig::class)
 class RegistrationEmailIntegrationTest {
 
     @Autowired
@@ -62,6 +68,12 @@ class RegistrationEmailIntegrationTest {
 
     @MockitoBean
     private lateinit var emailSender: JavaMailSender
+
+    @Autowired
+    private lateinit var clock: AdjustableClock
+
+    @Autowired
+    private lateinit var otpPolicy: OtpPolicy
 
     @Test
     fun `new email receives the only usable code and verification closes the registration`() {
@@ -96,15 +108,18 @@ class RegistrationEmailIntegrationTest {
     @Test
     fun `change is rolled back when no code can be issued`() {
         val parent = register("quota01")
-        repeat(2) { parentOtpService.requestOtp(parent.username) }
+        repeat(otpPolicy.maxDailyRequests - 1) {
+            clock.advance(otpPolicy.expiration)
+            parentOtpService.requestOtp(parent.username)
+        }
 
-        assertFailsWith<TooManyRequestsException> {
+        assertFailsWith<OtpThrottledException> {
             changeEmail(parent, "quota01-correct@example.com")
         }
 
         assertEquals(parent.email, storedEmail(parent))
         assertEquals(0, pendingRegistrationRepository.findByParentId(parent.id)!!.emailChangeCount)
-        sentMessages(count = 3)
+        sentMessages(count = otpPolicy.maxDailyRequests)
     }
 
     @Test
@@ -151,6 +166,21 @@ class RegistrationEmailIntegrationTest {
         )
             .andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.detail").value("Expired or invalid registration token"))
+    }
+
+    @Test
+    fun `resend during cooldown returns 429 with state and Retry-After`() {
+        val parent = register("cooldown01")
+
+        mockMvc.perform(
+            post("/api/parent/auth/request-otp")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"username":"${parent.username}"}""")
+        )
+            .andExpect(status().isTooManyRequests())
+            .andExpect(header().string("Retry-After", "120"))
+            .andExpect(jsonPath("$.code").value("OTP_RESEND_COOLDOWN"))
+            .andExpect(jsonPath("$.otp.resendAvailableInSeconds").value(120))
     }
 
     private fun register(username: String): ParentRegisterResponse =

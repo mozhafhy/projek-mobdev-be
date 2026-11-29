@@ -1,5 +1,6 @@
 package com.leksin.backend.dto.response
 
+import com.leksin.backend.otp.OtpStatus
 import io.swagger.v3.oas.annotations.media.Schema
 import java.util.UUID
 
@@ -12,4 +13,5 @@ data class ParentRegisterResponse(
     val registrationToken: String,
     @field:Schema(description = "Token lifetime in seconds.", example = "1800")
     val registrationTokenExpiresIn: Long,
+    val otp: OtpStatus,
 )

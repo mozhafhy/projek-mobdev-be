@@ -6,8 +6,9 @@ import com.leksin.backend.otp.OtpEmailRequested
 import com.leksin.backend.otp.OtpEncoder
 import com.leksin.backend.otp.OtpGenerator
 import com.leksin.backend.otp.OtpPolicy
-import com.leksin.backend.otp.OtpRequestLimit
 import com.leksin.backend.otp.OtpSupport
+import com.leksin.backend.otp.OtpSubject
+import com.leksin.backend.otp.OtpThrottleService
 import com.leksin.backend.repository.ParentOtpRepository
 import com.leksin.backend.repository.ParentRepository
 import org.junit.jupiter.api.Test
@@ -22,6 +23,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 class ParentOtpServiceTest {
@@ -45,6 +48,7 @@ class ParentOtpServiceTest {
     private val parentOtpRepository = mock<ParentOtpRepository>()
     private val eventPublisher = mock<ApplicationEventPublisher>()
     private val otpPolicy = OtpPolicy()
+    private val otpThrottleService = mock<OtpThrottleService>()
 
     private val service = ParentOtpService(
         parentRepository = mock<ParentRepository>(),
@@ -56,36 +60,37 @@ class ParentOtpServiceTest {
         clock = Clock.fixed(now, ZoneOffset.UTC),
         eventPublisher = eventPublisher,
         pendingRegistrationService = mock(),
+        otpThrottleService = otpThrottleService,
+        otpVerifier = mock(),
     )
 
-    @Test
-    fun `fourth request in the short window changes nothing`() {
-        givenRequestCount(limit = otpPolicy.requestLimits[0], count = 3)
-
-        service.sendVerificationOtp(parent)
-
-        assertRequestIgnored()
-    }
+    private val subject = OtpSubject.parent("parent01")
 
     @Test
-    fun `request above the daily limit changes nothing`() {
-        givenRequestCount(limit = otpPolicy.requestLimits[1], count = 10)
+    fun `replacement without daily quota changes nothing`() {
+        givenActiveOtp()
+        whenever(otpThrottleService.tryIssueReplacement(subject)).thenReturn(false)
 
-        service.sendVerificationOtp(parent)
+        assertFalse(service.sendReplacementOtp(parent))
 
-        assertRequestIgnored()
-    }
-
-    private fun givenRequestCount(limit: OtpRequestLimit, count: Long) {
-        whenever(
-            parentOtpRepository.countByParentIdAndCreatedAtAfter(parentId, now.minus(limit.window))
-        ).thenReturn(count)
-        whenever(parentOtpRepository.findLatestValidByParentId(parentId, now)).thenReturn(activeOtp)
-    }
-
-    private fun assertRequestIgnored() {
         assertNull(activeOtp.usedAt)
         verify(parentOtpRepository, never()).save(any<ParentOtp>())
         verify(eventPublisher, never()).publishEvent(any<OtpEmailRequested>())
+    }
+
+    @Test
+    fun `replacement with daily quota revokes the old code and sends a new one`() {
+        givenActiveOtp()
+        whenever(otpThrottleService.tryIssueReplacement(subject)).thenReturn(true)
+
+        assertTrue(service.sendReplacementOtp(parent))
+
+        assertEquals(now, activeOtp.usedAt)
+        verify(parentOtpRepository).save(any<ParentOtp>())
+        verify(eventPublisher).publishEvent(any<OtpEmailRequested>())
+    }
+
+    private fun givenActiveOtp() {
+        whenever(parentOtpRepository.findLatestValidByParentId(parentId, now)).thenReturn(activeOtp)
     }
 }

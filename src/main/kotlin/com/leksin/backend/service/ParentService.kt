@@ -13,6 +13,9 @@ import com.leksin.backend.exception.DuplicateEmailException
 import com.leksin.backend.exception.DuplicateUsernameException
 import com.leksin.backend.exception.InvalidCredentialException
 import com.leksin.backend.exception.ParentNotFoundException
+import com.leksin.backend.otp.OtpSubject
+import com.leksin.backend.otp.OtpThrottleService
+import com.leksin.backend.repository.ChildRepository
 import com.leksin.backend.repository.ParentRepository
 import com.leksin.backend.security.JwtService
 import org.springframework.security.crypto.password.PasswordEncoder
@@ -29,6 +32,8 @@ class ParentService(
     private val parentOtpService: ParentOtpService,
     private val pendingRegistrationService: PendingRegistrationService,
     private val pendingRegistrationPolicy: PendingRegistrationPolicy,
+    private val childRepository: ChildRepository,
+    private val otpThrottleService: OtpThrottleService,
 ) {
 
     @Transactional
@@ -56,7 +61,7 @@ class ParentService(
         val savedParent = parentRepository.save(parent)
 
         val registrationToken = pendingRegistrationService.open(savedParent)
-        parentOtpService.sendVerificationOtp(savedParent)
+        val otpStatus = parentOtpService.sendInitialOtp(savedParent)
 
         return ParentRegisterResponse(
             id = savedParent.id!!,
@@ -64,6 +69,7 @@ class ParentService(
             email = savedParent.email,
             registrationToken = registrationToken,
             registrationTokenExpiresIn = pendingRegistrationPolicy.tokenLifetime.seconds,
+            otp = otpStatus,
         )
     }
 
@@ -136,7 +142,25 @@ class ParentService(
             throw DuplicateUsernameException()
         }
 
+        transferOtpThrottles(parentId, oldUsername = parent.username, newUsername = username)
         parent.username = username
+    }
+
+    private fun transferOtpThrottles(
+        parentId: UUID,
+        oldUsername: String,
+        newUsername: String,
+    ) {
+        otpThrottleService.transfer(
+            from = OtpSubject.parent(oldUsername),
+            to = OtpSubject.parent(newUsername),
+        )
+        childRepository.findAllByParentId(parentId).forEach {
+            otpThrottleService.transfer(
+                from = OtpSubject.child(oldUsername, it.nickname),
+                to = OtpSubject.child(newUsername, it.nickname),
+            )
+        }
     }
 
     private fun changeEmail(
@@ -155,6 +179,6 @@ class ParentService(
         parent.emailVerified = false
 
         parentOtpService.invalidateActiveOtp(parent)
-        parentOtpService.sendVerificationOtp(parent)
+        parentOtpService.sendReplacementOtp(parent)
     }
-}
+}

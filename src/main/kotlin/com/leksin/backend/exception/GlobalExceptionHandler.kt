@@ -24,6 +24,22 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         )
     }
 
+    @ExceptionHandler(InvalidOtpException::class)
+    fun handleInvalidOtp(e: InvalidOtpException): ProblemDetail =
+        handleDomainException(e).apply { setProperty("otp", e.otp) }
+
+    @ExceptionHandler(RateLimitException::class)
+    fun handleRateLimit(e: RateLimitException): ResponseEntity<ProblemDetail> {
+        val body = handleDomainException(e)
+        body.setProperty("code", e.errorCode)
+        e.otp?.let { body.setProperty("otp", it) }
+
+        val response = ResponseEntity.status(body.status)
+        e.retryAfterSeconds?.let { response.header(HttpHeaders.RETRY_AFTER, it.toString()) }
+
+        return response.body(body)
+    }
+
     override fun handleMethodArgumentNotValid(
         ex: MethodArgumentNotValidException,
         headers: HttpHeaders,
@@ -80,7 +96,7 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         is InvalidCredentialException      -> HttpStatus.UNAUTHORIZED
         is InvalidOtpException             -> HttpStatus.UNAUTHORIZED
         is InvalidRegistrationTokenException -> HttpStatus.UNAUTHORIZED
-        is TooManyRequestsException        -> HttpStatus.TOO_MANY_REQUESTS
+        is RateLimitException              -> HttpStatus.TOO_MANY_REQUESTS
     }
 
     private fun problem(

@@ -6,7 +6,6 @@ import org.springframework.mail.MailException
 import org.springframework.mail.SimpleMailMessage
 import org.springframework.mail.javamail.JavaMailSender
 import org.springframework.stereotype.Component
-import java.time.Instant
 
 @Component
 class OtpSupport(
@@ -15,25 +14,6 @@ class OtpSupport(
     @Value($$"${app.mail.from}") private val senderAddress: String,
 ) {
     private val logger = LoggerFactory.getLogger(OtpSupport::class.java)
-
-    fun registerFailedAttempt(
-        otp: OtpAttempt,
-        now: Instant,
-    ) {
-        otp.failedAttempts++
-
-        if (otp.failedAttempts >= otpPolicy.maxFailedAttempts) {
-            otp.usedAt = now
-        }
-    }
-
-    fun hasReachedRequestLimit(
-        now: Instant,
-        countRequestsSince: (Instant) -> Long,
-    ): Boolean =
-        otpPolicy.requestLimits.any { limit ->
-            countRequestsSince(now.minus(limit.window)) >= limit.maxRequests
-        }
 
     fun sendOtpEmail(
         recipient: String,
