@@ -8,7 +8,7 @@ Start the application normally. Flyway applies every versioned migration in `src
 
 ## Existing database created by Hibernate
 
-Back up the database first. Confirm that its tables, columns, types, constraints, and indexes match the schema represented by the current migrations. The application is configured to baseline a non-empty schema at version 1. This adopts the existing schema without running the initial migration against tables that already exist. Hibernate validation then checks entity/table compatibility at startup.
+Back up the database first. Confirm that its tables, columns, types, constraints, and indexes match the schema represented by the current migrations. The application is configured to baseline a non-empty schema at version 1. Flyway records version 1 without running the initial migration. Hibernate then validates entity/table compatibility during startup.
 
 If validation fails, stop deployment and reconcile the existing schema deliberately. Do not change the baseline version merely to suppress the error.
 
