@@ -17,8 +17,10 @@ If validation fails, stop deployment and reconcile the existing schema deliberat
 Add a new immutable migration with the next version, for example:
 
 ```text
-src/main/resources/db/migration/V2__add_child_display_name.sql
+src/main/resources/db/migration/V3__add_child_display_name.sql
 ```
+
+Migration V2 removes the obsolete `failed_attempts` columns from existing OTP tables. A database baselined at version 1 will apply V2 automatically on its next startup.
 
 Never edit a migration that has already run in a shared environment. Add a new migration instead.
 
