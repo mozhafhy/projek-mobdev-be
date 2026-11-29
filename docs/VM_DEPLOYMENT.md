@@ -200,7 +200,7 @@ DB_USERNAME=leksin
 DB_PASSWORD=GANTI_DENGAN_PASSWORD_RANDOM_PANJANG
 DB_POOL_SIZE=3
 
-JPA_DDL_AUTO=update
+JPA_DDL_AUTO=validate
 JPA_SHOW_SQL=false
 
 MAIL_HOST=smtp-relay.brevo.com
@@ -343,18 +343,24 @@ curl -fsS http://127.0.0.1:8080/actuator/health
 
 Perintah `docker compose down` menghentikan container tanpa menghapus volume. Hindari `docker compose down -v` pada server yang menyimpan data penting.
 
-### Migrasi sekali jalan: throttle OTP
+### Migrasi schema Flyway
 
-Database yang dibuat sebelum throttle OTP wajib menjalankan skrip ini. Tanpanya, penyimpanan OTP baru gagal karena kolom lama `failed_attempts` bersifat `NOT NULL`. Untuk pembaruan ini, ganti perintah `docker compose up -d --build` di atas dengan:
+Flyway menjalankan migrasi versi baru secara otomatis saat backend startup. Untuk database lama yang sudah di-baseline pada versi 1, migrasi V2 menghapus kolom OTP `failed_attempts` yang sudah tidak digunakan. Tidak perlu menjalankan skrip SQL manual.
+
+Sebelum pembaruan, backup database. Setelah menarik perubahan terbaru, jalankan:
 
 ```bash
-docker compose build backend
-docker compose stop backend
-docker compose exec -T database sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < deploy/sql/001-move-otp-attempts-to-throttle.sql
-docker compose up -d backend
+docker compose up -d --build
+docker compose logs -f backend
 ```
 
-OTP yang masih aktif saat pembaruan tidak berlaku lagi, dan kuota harian mulai dari nol.
+Verifikasi riwayat migrasi:
+
+```bash
+docker compose exec database sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version, description, success FROM flyway_schema_history ORDER BY installed_rank;"'
+```
+
+Pastikan migrasi V2 berstatus sukses sebelum menguji penerbitan OTP.
 
 ## 8. URL layanan
 
@@ -390,5 +396,5 @@ Ganti domain contoh dengan domain aktual. Swagger UI dan OpenAPI JSON/YAML saat 
 - Gunakan HTTPS untuk seluruh trafik production.
 - Simpan SSH key dan secret di tempat aman; jangan commit secret ke Git.
 - Pertimbangkan membatasi akses Swagger UI/OpenAPI pada production.
-- `JPA_DDL_AUTO=update` masih digunakan untuk MVP. Rencanakan Flyway sebelum evolusi skema production.
+- Flyway mengelola perubahan schema; Hibernate memakai `ddl-auto=validate` untuk memeriksa kompatibilitas entity.
 - VM tunggal merupakan single point of failure. Siapkan backup dan prosedur pemulihan.
