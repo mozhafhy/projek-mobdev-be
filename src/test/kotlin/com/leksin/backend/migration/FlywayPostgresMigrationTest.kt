@@ -1,6 +1,7 @@
 package com.leksin.backend.migration
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -28,13 +29,15 @@ class FlywayPostgresMigrationTest {
             String::class.java,
         )
 
-        assertEquals("1", migratedVersion)
+        assertEquals("2", migratedVersion)
         assertTrue(tableExists("parents"))
         assertTrue(tableExists("children"))
         assertTrue(tableExists("parent_otps"))
         assertTrue(tableExists("child_otps"))
         assertTrue(tableExists("otp_throttles"))
         assertTrue(tableExists("otp_throttle_issuances"))
+        assertFalse(columnExists("parent_otps", "failed_attempts"))
+        assertFalse(columnExists("child_otps", "failed_attempts"))
     }
 
     private fun tableExists(tableName: String): Boolean =
@@ -49,6 +52,22 @@ class FlywayPostgresMigrationTest {
             """.trimIndent(),
             Boolean::class.java,
             tableName,
+        ) ?: false
+
+    private fun columnExists(tableName: String, columnName: String): Boolean =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = ?
+                  AND column_name = ?
+            )
+            """.trimIndent(),
+            Boolean::class.java,
+            tableName,
+            columnName,
         ) ?: false
 
     companion object {
