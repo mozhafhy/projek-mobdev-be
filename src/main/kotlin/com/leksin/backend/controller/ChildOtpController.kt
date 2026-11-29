@@ -3,7 +3,7 @@ package com.leksin.backend.controller
 import com.leksin.backend.dto.request.ChildOtpRequest
 import com.leksin.backend.dto.request.ChildOtpVerifyRequest
 import com.leksin.backend.dto.response.AuthResponse
-import com.leksin.backend.dto.response.OtpMessageResponse
+import com.leksin.backend.dto.response.OtpRequestResponse
 import com.leksin.backend.service.ChildOtpService
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.responses.ApiResponse
@@ -26,21 +26,21 @@ class ChildOtpController(
     @PostMapping("/request-otp")
     @Operation(
         summary = "Request child login OTP",
-        description = "Sends a six-digit login code to the email address of the parent account associated with the supplied child nickname. The response is generic when the parent-child combination is not found.",
+        description = "Sends a six-digit login code to the email address of the parent account associated with the supplied child nickname. The response, including OTP state and limits, is the same when the parent-child combination is not found.",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "Request processed. A generic message is returned."),
             ApiResponse(responseCode = "400", description = "Request validation failed."),
-            ApiResponse(responseCode = "429", description = "Too many requests from this IP address."),
+            ApiResponse(responseCode = "429", description = "OTP_RESEND_COOLDOWN, OTP_DAILY_LIMIT, or IP_RATE_LIMIT."),
         ]
     )
     fun requestOtp(
         @Valid @RequestBody request: ChildOtpRequest,
-    ): ResponseEntity<OtpMessageResponse> {
-        childOtpService.requestOtp(request)
+    ): ResponseEntity<OtpRequestResponse> {
+        val status = childOtpService.requestOtp(request)
         return ResponseEntity.ok(
-            OtpMessageResponse("If the account exists, an OTP has been sent")
+            OtpRequestResponse("If the account exists, an OTP has been sent", status)
         )
     }
 

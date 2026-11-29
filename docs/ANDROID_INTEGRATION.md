@@ -62,7 +62,13 @@ Response `201 Created`:
   "username": "parent01",
   "email": "parent@example.com",
   "registrationToken": "<token-rahasia>",
-  "registrationTokenExpiresIn": 1800
+  "registrationTokenExpiresIn": 1800,
+  "otp": {
+    "expiresInSeconds": 120,
+    "resendAvailableInSeconds": 120,
+    "attemptsRemaining": 3,
+    "dailyRequestsRemaining": 9
+  }
 }
 ```
 
@@ -83,10 +89,10 @@ Sediakan tombol **Ganti email** di layar OTP. Simpan `registrationToken` selama 
 
 | Status | Arti |
 |---|---|
-| `200` | Email tersimpan dan OTP baru dikirim. OTP lama tidak berlaku. Jika email sama dengan sebelumnya, tidak ada perubahan atau email baru |
+| `200` | Body berisi `message` dan `otp`. Email tersimpan dan OTP baru dikirim tanpa menunggu cooldown. OTP lama tidak berlaku. Jika email sama, tidak ada perubahan atau email baru; `otp` berisi state saat ini |
 | `401` | Token salah atau kedaluwarsa, atau akun sudah terverifikasi |
 | `409` | Email sudah dipakai |
-| `429` | Batas 3 kali ganti email, batas OTP, atau batas IP tercapai. Tidak ada yang berubah |
+| `429` | `EMAIL_CHANGE_LIMIT`, `OTP_DAILY_LIMIT`, atau `IP_RATE_LIMIT`. Tidak ada yang berubah |
 
 Token berlaku 30 menit. Registrasi yang tidak diverifikasi dalam 24 jam dihapus oleh job per jam, lalu username dan email dapat didaftarkan ulang.
 
@@ -122,7 +128,7 @@ Simpan token secara aman. Pada Android, gunakan Android Keystore-backed storage 
 
 `GET /api/parent/{username}` (authenticated, role `PARENT`)
 
-Response `200 OK` memiliki bentuk yang sama dengan response register. Parent hanya dapat membaca profil miliknya sendiri.
+Response `200 OK` berisi `id`, `username`, dan `email`. Parent hanya dapat membaca profil miliknya sendiri.
 
 ### Perbarui profil parent
 
@@ -214,11 +220,17 @@ Response `200 OK`:
 
 ```json
 {
-  "message": "If the account exists, an OTP has been sent"
+  "message": "If the account exists, an OTP has been sent",
+  "otp": {
+    "expiresInSeconds": 120,
+    "resendAvailableInSeconds": 120,
+    "attemptsRemaining": 3,
+    "dailyRequestsRemaining": 9
+  }
 }
 ```
 
-Respons sengaja tidak mengungkap apakah akun ditemukan. OTP dikirim ke email parent, berlaku 2 menit, dengan batas 3 kode per 5 menit dan 10 kode per 24 jam per child. Saat batas tercapai, respons tetap sama tetapi tidak ada email baru; tampilkan cooldown generik di UI.
+Respons, state OTP, dan limit sengaja sama untuk akun yang ada maupun tidak. Lihat [State OTP](#state-otp).
 
 ### Verifikasi OTP
 
@@ -234,7 +246,47 @@ Respons sengaja tidak mengungkap apakah akun ditemukan. OTP dikirim ke email par
 
 Response `200 OK` memakai struktur `AuthResponse` yang sama seperti login parent, dengan `role: "CHILD"` dan `username` berupa nickname. Kode OTP harus dikirim sebagai string agar nol di depan tidak hilang.
 
-OTP memiliki batas 3 percobaan gagal. Setelah batas tercapai, OTP tersebut tidak dapat digunakan lagi.
+OTP memiliki batas 3 percobaan gagal. Setelah batas tercapai, OTP tersebut tidak dapat digunakan lagi, tetapi resend tetap menunggu sampai masa berlakunya habis.
+
+### State OTP
+
+Berlaku untuk parent dan child. Objek `otp` dikirim oleh register, request OTP, ganti email registrasi, error verifikasi `401`, serta error `429` dengan code `OTP_RESEND_COOLDOWN` atau `OTP_DAILY_LIMIT`. Semua durasi dalam detik, dibulatkan ke atas.
+
+| Field | Arti | Pemakaian di UI |
+|---|---|---|
+| `expiresInSeconds` | Sisa masa berlaku kode terakhir | Countdown masa berlaku |
+| `resendAvailableInSeconds` | Waktu tunggu sampai request berikutnya; `0` berarti boleh sekarang | Tombol resend aktif hanya saat countdown `0` |
+| `attemptsRemaining` | Sisa percobaan; `0` jika kode habis, terpakai, atau kedaluwarsa | Counter percobaan |
+| `dailyRequestsRemaining` | Sisa kuota dalam 24 jam terakhir | Pesan batas |
+
+Aturannya:
+
+- OTP berlaku 2 menit. `request-otp` ditolak selama kode terakhir belum kedaluwarsa.
+- Maksimal 10 kode dalam jendela bergerak 24 jam. Kuota tidak reset tengah malam, jadi tampilkan "coba lagi dalam X jam Y menit", jangan "coba lagi besok".
+- Ganti email melewati cooldown, tetapi tetap memakai kuota.
+- Mengganti email lewat profil juga memakai kuota. Jika kuota habis, email tetap berubah tanpa kode baru.
+- Mengganti username atau nickname tidak mereset state.
+- `429` memiliki `code`, dan header `Retry-After` jika waktunya diketahui. `IP_RATE_LIMIT` dan `EMAIL_CHANGE_LIMIT` tidak membawa `otp`; `EMAIL_CHANGE_LIMIT` juga tanpa `Retry-After`.
+- Hitung countdown dengan `SystemClock.elapsedRealtime()`. Simpan state untuk process death dan perlakukan secara khusus setelah reboot.
+- Jika respons hilang, request ulang selama cooldown mengembalikan state lewat `429`. Setelah cooldown habis, request yang sama mengirim kode baru, jadi jangan memakainya untuk membaca status.
+
+Contoh error:
+
+```json
+{
+  "title": "Too Many Requests",
+  "status": 429,
+  "detail": "The previous OTP has not expired yet",
+  "timestamp": "2026-11-29T08:00:00Z",
+  "code": "OTP_RESEND_COOLDOWN",
+  "otp": {
+    "expiresInSeconds": 75,
+    "resendAvailableInSeconds": 75,
+    "attemptsRemaining": 2,
+    "dailyRequestsRemaining": 9
+  }
+}
+```
 
 ## 6. Game, history, dan progress
 
@@ -327,7 +379,7 @@ Setelah menerima `204`, hapus token dari penyimpanan lokal dan arahkan pengguna 
 | `403` | Role atau kepemilikan resource tidak sesuai | Tampilkan akses ditolak |
 | `404` | Parent/child tidak ditemukan | Perbarui data lokal |
 | `409` | Username/nickname duplikat | Minta input lain |
-| `429` | Batas request per IP terlampaui | Tunggu sebelum mencoba lagi |
+| `429` | Batas OTP, ganti email, atau IP | Baca `code` dan `Retry-After`; lihat [State OTP](#state-otp) |
 | `500` | Kesalahan server | Tampilkan pesan umum dan catat request ID bila kelak tersedia |
 
 Error menggunakan `ProblemDetail` Spring. Bentuk umum:
@@ -357,6 +409,18 @@ data class AuthResponse(
     val accessToken: String,
     val tokenType: String,
     val expiresIn: Long,
+)
+
+data class OtpStatus(
+    val expiresInSeconds: Long,
+    val resendAvailableInSeconds: Long,
+    val attemptsRemaining: Int,
+    val dailyRequestsRemaining: Int,
+)
+
+data class OtpRequestResponse(
+    val message: String,
+    val otp: OtpStatus,
 )
 
 data class ChildResponse(
@@ -447,7 +511,7 @@ interface LeksinApi {
     @POST("api/child/auth/request-otp")
     suspend fun requestChildOtp(
         @Body request: ChildOtpRequest,
-    ): MessageResponse
+    ): OtpRequestResponse
 
     @POST("api/child/auth/verify-otp")
     suspend fun verifyChildOtp(
@@ -487,7 +551,7 @@ Tambahkan endpoint lain sesuai kebutuhan aplikasi. Pasang OkHttp interceptor unt
 - Logout server-side tersedia dan mencabut JWT yang sedang dipakai. Tidak ada refresh token.
 - Belum ada pagination untuk riwayat permainan.
 - Belum ada idempotency key untuk pencatatan sesi. Hindari retry otomatis POST sesi setelah timeout karena dapat membuat duplikasi.
-- OTP berlaku 2 menit, maksimal 3 kode per 5 menit dan 10 kode per 24 jam per akun, serta maksimal 3 percobaan verifikasi per OTP. Email dikirim secara asynchronous, sehingga respons sukses tidak menjamin email terkirim.
+- OTP berlaku 2 menit, maksimal 10 kode per 24 jam per identifier yang diminta, serta maksimal 3 percobaan verifikasi per OTP. Email dikirim secara asynchronous, sehingga respons sukses tidak menjamin email terkirim.
 - Register serta request/verify OTP dibatasi 20 request per 10 menit per IP untuk tiap endpoint.
 - Belum ada server-side verification atas OCR atau skor game.
 - Tidak ada upload foto tulisan. OCR/Tesseract berjalan di perangkat Android sesuai rancangan MVP.

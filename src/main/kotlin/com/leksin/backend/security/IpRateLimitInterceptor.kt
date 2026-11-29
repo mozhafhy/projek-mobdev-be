@@ -1,6 +1,6 @@
 package com.leksin.backend.security
 
-import com.leksin.backend.exception.TooManyRequestsException
+import com.leksin.backend.exception.IpRateLimitedException
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.stereotype.Component
@@ -19,7 +19,7 @@ class IpRateLimitInterceptor(
         val key = "${request.remoteAddr}|${request.requestURI}"
 
         if (!rateLimiter.tryAcquire(key)) {
-            throw TooManyRequestsException()
+            throw IpRateLimitedException(rateLimiter.secondsUntilReset(key))
         }
 
         return true

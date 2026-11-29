@@ -1,5 +1,6 @@
 package com.leksin.backend.security
 
+import com.leksin.backend.time.secondsUntil
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import java.time.Clock
@@ -27,6 +28,11 @@ class IpRateLimiter(
         return window.requestCount <= MAX_REQUESTS
     }
 
+    fun secondsUntilReset(key: String): Long {
+        val window = windows[key] ?: return 0
+        return clock.instant().secondsUntil(window.endsAt)
+    }
+
     @Scheduled(fixedDelayString = "PT10M")
     fun evictExpiredWindows() {
         val now = clock.instant()
@@ -37,7 +43,9 @@ class IpRateLimiter(
         val startedAt: Instant,
         val requestCount: Int,
     ) {
-        fun isExpired(now: Instant): Boolean = !now.isBefore(startedAt.plus(WINDOW))
+        val endsAt: Instant get() = startedAt.plus(WINDOW)
+
+        fun isExpired(now: Instant): Boolean = !now.isBefore(endsAt)
     }
 
     companion object {

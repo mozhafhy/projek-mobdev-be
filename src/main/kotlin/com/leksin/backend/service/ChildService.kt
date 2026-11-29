@@ -8,6 +8,8 @@ import com.leksin.backend.entity.toChildResponse
 import com.leksin.backend.exception.ChildNotFoundException
 import com.leksin.backend.exception.DuplicateChildNicknameException
 import com.leksin.backend.exception.ParentNotFoundException
+import com.leksin.backend.otp.OtpSubject
+import com.leksin.backend.otp.OtpThrottleService
 import com.leksin.backend.repository.ChildOtpRepository
 import com.leksin.backend.repository.ChildRepository
 import com.leksin.backend.repository.GameHistoryRepository
@@ -27,6 +29,7 @@ class ChildService(
     private val gameHistoryRepository: GameHistoryRepository,
     private val gameProgressRepository: GameProgressRepository,
     private val gameModeProgressRepository: GameModeProgressRepository,
+    private val otpThrottleService: OtpThrottleService,
 ) {
 
     @Transactional
@@ -92,8 +95,19 @@ class ChildService(
             throw DuplicateChildNicknameException()
         }
 
+        transferOtpThrottle(child, newNickname = request.nickname)
         child.nickname = request.nickname
 
         return childRepository.save(child).toChildResponse()
+    }
+
+    private fun transferOtpThrottle(child: Children, newNickname: String) {
+        if (newNickname == child.nickname) return
+
+        val parentUsername = child.parent.username
+        otpThrottleService.transfer(
+            from = OtpSubject.child(parentUsername, child.nickname),
+            to = OtpSubject.child(parentUsername, newNickname),
+        )
     }
 }

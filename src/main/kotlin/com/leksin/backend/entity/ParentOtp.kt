@@ -1,6 +1,6 @@
 package com.leksin.backend.entity
 
-import com.leksin.backend.otp.OtpAttempt
+import com.leksin.backend.otp.IssuedOtp
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.FetchType
@@ -25,7 +25,7 @@ class ParentOtp(
     var parent: Parent,
 
     @Column(nullable = false, length = 255)
-    var codeHash: String,
+    override var codeHash: String,
 
     @Column(nullable = false)
     var expiresAt: Instant,
@@ -33,8 +33,7 @@ class ParentOtp(
     @Column(nullable = false)
     var createdAt: Instant,
 
-) : OtpAttempt {
+) : IssuedOtp {
 
-    override var failedAttempts: Int = 0
     override var usedAt: Instant? = null
 }

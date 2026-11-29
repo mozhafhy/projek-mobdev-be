@@ -8,8 +8,12 @@ import com.leksin.backend.otp.OtpEmailRequested
 import com.leksin.backend.otp.OtpEncoder
 import com.leksin.backend.otp.OtpGenerator
 import com.leksin.backend.otp.OtpPolicy
-import com.leksin.backend.otp.OtpRequestLimit
 import com.leksin.backend.otp.OtpSupport
+import com.leksin.backend.exception.OtpThrottledException
+import com.leksin.backend.otp.OtpResendBlock
+import com.leksin.backend.otp.OtpStatus
+import com.leksin.backend.otp.OtpSubject
+import com.leksin.backend.otp.OtpThrottleService
 import com.leksin.backend.repository.ChildOtpRepository
 import com.leksin.backend.repository.ChildRepository
 import com.leksin.backend.security.JwtService
@@ -27,6 +31,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class ChildOtpServiceTest {
@@ -52,6 +57,8 @@ class ChildOtpServiceTest {
     private val childOtpRepository = mock<ChildOtpRepository>()
     private val eventPublisher = mock<ApplicationEventPublisher>()
     private val otpPolicy = OtpPolicy()
+    private val status = OtpStatus(120, 120, 3, 9)
+    private val otpThrottleService = mock<OtpThrottleService>()
 
     private val service = ChildOtpService(
         childRepository = childRepository,
@@ -63,13 +70,18 @@ class ChildOtpServiceTest {
         clock = Clock.fixed(now, ZoneOffset.UTC),
         eventPublisher = eventPublisher,
         jwtService = mock<JwtService>(),
+        otpThrottleService = otpThrottleService,
+        otpVerifier = mock(),
     )
+
+    private val subject = OtpSubject.child("parent01", "Bintang")
 
     @Test
     fun `allowed request replaces the active OTP using the injected clock`() {
         givenActiveOtp()
+        whenever(otpThrottleService.issueForResend(subject)).thenReturn(status)
 
-        service.requestOtp(request)
+        assertEquals(status, service.requestOtp(request))
 
         val savedOtp = argumentCaptor<ChildOtp>()
         verify(childOtpRepository).save(savedOtp.capture())
@@ -79,35 +91,32 @@ class ChildOtpServiceTest {
     }
 
     @Test
-    fun `fourth request in the short window changes nothing`() {
-        givenRequestCount(limit = otpPolicy.requestLimits[0], count = 3)
+    fun `throttled request changes nothing`() {
+        givenActiveOtp()
+        whenever(otpThrottleService.issueForResend(subject))
+            .thenThrow(OtpThrottledException(OtpResendBlock.COOLDOWN, status))
 
-        service.requestOtp(request)
+        assertFailsWith<OtpThrottledException> { service.requestOtp(request) }
 
-        assertRequestIgnored()
+        assertNothingIssued()
     }
 
     @Test
-    fun `request above the daily limit changes nothing`() {
-        givenRequestCount(limit = otpPolicy.requestLimits[1], count = 10)
+    fun `unknown child gets the same status without an email`() {
+        val unknown = ChildOtpRequest(parentUsername = "parent01", nickname = "Nobody")
+        whenever(otpThrottleService.issueForResend(OtpSubject.child("parent01", "Nobody")))
+            .thenReturn(status)
 
-        service.requestOtp(request)
+        assertEquals(status, service.requestOtp(unknown))
 
-        assertRequestIgnored()
+        assertNothingIssued()
     }
 
     private fun givenActiveOtp() {
         whenever(childOtpRepository.findLatestValidByChildId(childId, now)).thenReturn(activeOtp)
     }
 
-    private fun givenRequestCount(limit: OtpRequestLimit, count: Long) {
-        givenActiveOtp()
-        whenever(
-            childOtpRepository.countByChildIdAndCreatedAtAfter(childId, now.minus(limit.window))
-        ).thenReturn(count)
-    }
-
-    private fun assertRequestIgnored() {
+    private fun assertNothingIssued() {
         assertNull(activeOtp.usedAt)
         verify(childOtpRepository, never()).save(any<ChildOtp>())
         verify(eventPublisher, never()).publishEvent(any<OtpEmailRequested>())
